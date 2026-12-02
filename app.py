@@ -36,8 +36,9 @@ BREAD_TYPES = [
     "Francés", "Sobado", "Campesino", "Canilla", "Sándwich", 
     "Coco", "Piñita", "Frutas", "Guayaba", "Golfeado", 
     "Palmeritas", "Tornillos", "Roja", "Marmoleada", "Torta de pan", 
-    "Suspiro", "Pasta", "Polvorosa", "Rosca", "Tostada",
-    "Pan de leche", "Pan dulce", "Pan salado"
+    "Suspiro", "Pasta", "Polvorosa", "Rosca",
+    "Pan de leche", "Pan dulce", "Pan salado",
+    "Tostones", "Frutos secos", "Catalinas"
 ]
 
 def get_db_connection():
@@ -79,7 +80,7 @@ def init_db():
             )
         ''')
         # Clean up legacy/renamed bread entries in Supabase
-        c.execute("DELETE FROM bread_prices WHERE bread_type IN ('Panelitas', 'Palmerita', 'De pan')")
+        c.execute("DELETE FROM bread_prices WHERE bread_type IN ('Panelitas', 'Palmerita', 'De pan', 'Tostada')")
         for bread in BREAD_TYPES:
             c.execute('''
                 INSERT INTO bread_prices (bread_type, current_price) 
@@ -113,6 +114,7 @@ def init_db():
                 current_price REAL
             )
         ''')
+        c.execute("DELETE FROM bread_prices WHERE bread_type IN ('Panelitas', 'Palmerita', 'De pan', 'Tostada')")
         for bread in BREAD_TYPES:
             c.execute('''
                 INSERT INTO bread_prices (bread_type, current_price) 
