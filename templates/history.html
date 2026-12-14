@@ -13,7 +13,7 @@
     
     <!-- Top Navigation -->
     <nav class="top-nav">
-        <a href="/" class="nav-link"><i class="fa-solid fa-plus"></i> Nueva Factura</a>
+        <a href="/" class="nav-link"><i class="fa-solid fa-plus"></i> Nueva Nota Entrega</a>
         <a href="/history" class="nav-link active"><i class="fa-solid fa-clock-rotate-left"></i> Historial</a>
     </nav>
 
@@ -28,32 +28,28 @@
 
         <main class="glass-panel">
             <section class="search-section">
-                <div class="search-box">
-                    <i class="fa-solid fa-magnifying-glass"></i>
-                    <input type="text" id="searchInput" placeholder="Buscar por nombre de cliente..." autocomplete="off">
+                <div class="history-filters">
+                    <div class="search-box">
+                        <i class="fa-solid fa-magnifying-glass"></i>
+                        <input type="text" id="searchInput" placeholder="Buscar por nombre de cliente..." autocomplete="off">
+                    </div>
+                    <div class="month-filter-box">
+                        <i class="fa-regular fa-calendar"></i>
+                        <select id="monthFilter" aria-label="Filtrar por mes">
+                            <option value="all">Todos los meses</option>
+                        </select>
+                    </div>
                 </div>
+                <div id="historySummary" class="history-summary hidden"></div>
             </section>
 
             <section class="history-list">
-                <div class="table-responsive">
-                    <table id="historyTable">
-                        <thead>
-                            <tr>
-                                <th>Factura N°</th>
-                                <th>Cliente</th>
-                                <th>Fecha</th>
-                                <th>Total</th>
-                                <th>Acción</th>
-                            </tr>
-                        </thead>
-                        <tbody id="historyBody">
-                            <!-- Injected by JS -->
-                        </tbody>
-                    </table>
+                <div id="groupedHistoryContainer" class="grouped-history-container">
+                    <!-- Injected by JS -->
                 </div>
                 <div id="noResults" class="empty-state hidden">
                     <i class="fa-solid fa-folder-open"></i>
-                    <p>No se encontraron facturas.</p>
+                    <p>No se encontraron entregas para los filtros seleccionados.</p>
                 </div>
             </section>
         </main>
@@ -91,9 +87,22 @@
     <script>
         document.addEventListener('DOMContentLoaded', () => {
             const searchInput = document.getElementById('searchInput');
-            const historyBody = document.getElementById('historyBody');
+            const monthFilter = document.getElementById('monthFilter');
+            const historySummary = document.getElementById('historySummary');
+            const groupedHistoryContainer = document.getElementById('groupedHistoryContainer');
             const noResults = document.getElementById('noResults');
-            const tableElement = document.getElementById('historyTable');
+
+            const MONTH_NAMES = [
+                'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+                'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+            ];
+            const MONTH_SHORT = [
+                'ene', 'feb', 'mar', 'abr', 'may', 'jun',
+                'jul', 'ago', 'sep', 'oct', 'nov', 'dic'
+            ];
+
+            let currentInvoices = [];
+            let knownMonths = new Map(); // key: 'YYYY-MM' -> label
 
             const previewModal = document.getElementById('previewModal');
             const modalBackdrop = document.getElementById('modalBackdrop');
@@ -156,45 +165,250 @@
                 }
             });
 
+            function parseInvoiceDate(dateStr) {
+                const match = String(dateStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+                if (!match) return null;
+                const year = parseInt(match[1], 10);
+                const month = parseInt(match[2], 10); // 1-12
+                const day = parseInt(match[3], 10);   // 1-31
+                if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+
+                const firstDay = new Date(year, month - 1, 1);
+                const firstWeekday = (firstDay.getDay() + 6) % 7; // Monday = 0 .. Sunday = 6
+                const daysInMonth = new Date(year, month, 0).getDate();
+                const weekNum = Math.floor((day - 1 + firstWeekday) / 7) + 1;
+                const startDay = Math.max(1, (weekNum - 1) * 7 - firstWeekday + 1);
+                const endDay = Math.min(daysInMonth, weekNum * 7 - firstWeekday);
+
+                const monthKey = `${year}-${String(month).padStart(2, '0')}`;
+                const monthLabel = `${MONTH_NAMES[month - 1]} ${year}`;
+                const shortMonth = MONTH_SHORT[month - 1];
+                const rangeLabel = startDay === endDay
+                    ? `${startDay} ${shortMonth}`
+                    : `${startDay} al ${endDay} ${shortMonth}`;
+
+                return {
+                    year,
+                    month,
+                    day,
+                    monthKey,
+                    monthLabel,
+                    weekNum,
+                    weekLabel: `Semana ${weekNum}`,
+                    rangeLabel
+                };
+            }
+
+            function updateMonthDropdown(invoices) {
+                invoices.forEach(inv => {
+                    const info = parseInvoiceDate(inv.date);
+                    if (info && !knownMonths.has(info.monthKey)) {
+                        knownMonths.set(info.monthKey, info.monthLabel);
+                    }
+                });
+
+                const prevValue = monthFilter.value;
+                const sortedKeys = Array.from(knownMonths.keys()).sort((a, b) => b.localeCompare(a));
+
+                monthFilter.innerHTML = '<option value="all">Todos los meses</option>';
+                sortedKeys.forEach(key => {
+                    const option = document.createElement('option');
+                    option.value = key;
+                    option.textContent = knownMonths.get(key);
+                    monthFilter.appendChild(option);
+                });
+
+                if (prevValue !== 'all' && knownMonths.has(prevValue)) {
+                    monthFilter.value = prevValue;
+                }
+            }
+
+            function formatCount(count) {
+                return count === 1 ? '1 entrega' : `${count} entregas`;
+            }
+
+            function renderGroupedHistory() {
+                const selectedMonth = monthFilter.value;
+                const filtered = selectedMonth === 'all'
+                    ? currentInvoices
+                    : currentInvoices.filter(inv => {
+                        const info = parseInvoiceDate(inv.date);
+                        return info && info.monthKey === selectedMonth;
+                    });
+
+                groupedHistoryContainer.innerHTML = '';
+
+                if (filtered.length === 0) {
+                    noResults.classList.remove('hidden');
+                    historySummary.classList.add('hidden');
+                    return;
+                }
+
+                noResults.classList.add('hidden');
+
+                const grandTotal = filtered.reduce((acc, inv) => acc + (Number(inv.total_amount) || 0), 0);
+                historySummary.innerHTML = `
+                    <span><i class="fa-solid fa-receipt"></i> Mostrando <strong>${formatCount(filtered.length)}</strong></span>
+                    <span class="summary-total-pill">Total: <strong>$${grandTotal.toFixed(2)}</strong></span>
+                `;
+                historySummary.classList.remove('hidden');
+
+                // Group by Month -> Week
+                const monthGroups = new Map();
+                filtered.forEach(inv => {
+                    const info = parseInvoiceDate(inv.date);
+                    const monthKey = info ? info.monthKey : '0000-00';
+                    const monthLabel = info ? info.monthLabel : 'Sin fecha';
+                    const weekNum = info ? info.weekNum : 0;
+                    const weekLabel = info ? info.weekLabel : 'General';
+                    const rangeLabel = info ? info.rangeLabel : '';
+
+                    if (!monthGroups.has(monthKey)) {
+                        monthGroups.set(monthKey, {
+                            key: monthKey,
+                            label: monthLabel,
+                            total: 0,
+                            count: 0,
+                            weeks: new Map()
+                        });
+                    }
+                    const mGroup = monthGroups.get(monthKey);
+                    const amount = Number(inv.total_amount) || 0;
+                    mGroup.total += amount;
+                    mGroup.count += 1;
+
+                    if (!mGroup.weeks.has(weekNum)) {
+                        mGroup.weeks.set(weekNum, {
+                            weekNum,
+                            label: weekLabel,
+                            rangeLabel,
+                            total: 0,
+                            items: []
+                        });
+                    }
+                    const wGroup = mGroup.weeks.get(weekNum);
+                    wGroup.total += amount;
+                    wGroup.items.push(inv);
+                });
+
+                const sortedMonths = Array.from(monthGroups.values()).sort((a, b) => b.key.localeCompare(a.key));
+
+                sortedMonths.forEach(mGroup => {
+                    const monthSection = document.createElement('div');
+                    monthSection.className = 'month-group';
+
+                    const monthHeader = document.createElement('button');
+                    monthHeader.type = 'button';
+                    monthHeader.className = 'month-header';
+                    monthHeader.setAttribute('aria-expanded', 'true');
+                    monthHeader.innerHTML = `
+                        <div class="month-title-wrap">
+                            <i class="fa-regular fa-calendar-days month-icon"></i>
+                            <span class="month-title">${escapeHtml(mGroup.label)}</span>
+                            <i class="fa-solid fa-chevron-down month-chevron"></i>
+                        </div>
+                        <div class="group-badges">
+                            <span class="group-count-badge">${formatCount(mGroup.count)}</span>
+                            <span class="group-total-badge">$${mGroup.total.toFixed(2)}</span>
+                        </div>
+                    `;
+
+                    const monthBody = document.createElement('div');
+                    monthBody.className = 'month-body';
+
+                    monthHeader.addEventListener('click', () => {
+                        const isCollapsed = monthSection.classList.toggle('collapsed');
+                        monthHeader.setAttribute('aria-expanded', String(!isCollapsed));
+                    });
+
+                    const sortedWeeks = Array.from(mGroup.weeks.values()).sort((a, b) => b.weekNum - a.weekNum);
+                    sortedWeeks.forEach(wGroup => {
+                        const weekBlock = document.createElement('div');
+                        weekBlock.className = 'week-group';
+
+                        const weekHeader = document.createElement('div');
+                        weekHeader.className = 'week-header';
+                        weekHeader.innerHTML = `
+                            <div class="week-title-wrap">
+                                <span class="week-badge"><i class="fa-regular fa-calendar-check"></i> ${escapeHtml(wGroup.label)}</span>
+                                ${wGroup.rangeLabel ? `<span class="week-range">${escapeHtml(wGroup.rangeLabel)}</span>` : ''}
+                            </div>
+                            <div class="week-summary">
+                                <span>${formatCount(wGroup.items.length)}</span>
+                                <span class="week-total">$${wGroup.total.toFixed(2)}</span>
+                            </div>
+                        `;
+
+                        const tableWrapper = document.createElement('div');
+                        tableWrapper.className = 'table-responsive';
+
+                        const table = document.createElement('table');
+                        table.innerHTML = `
+                            <thead>
+                                <tr>
+                                    <th>Factura N°</th>
+                                    <th>Cliente</th>
+                                    <th>Fecha</th>
+                                    <th>Total</th>
+                                    <th>Acción</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        `;
+                        const tbody = table.querySelector('tbody');
+
+                        wGroup.items.forEach(inv => {
+                            const tr = document.createElement('tr');
+                            const safeName = escapeHtml(inv.customer_name);
+                            tr.innerHTML = `
+                                <td data-label="Factura N°"><strong>#${String(inv.id).padStart(6, '0')}</strong></td>
+                                <td data-label="Cliente" class="bread-name">${safeName}</td>
+                                <td data-label="Fecha">${escapeHtml(inv.date)}</td>
+                                <td data-label="Total" class="subtotal-cell">$${Number(inv.total_amount).toFixed(2)}</td>
+                                <td data-label="Acción">
+                                    <div class="table-actions-group">
+                                        <button type="button" class="btn-preview" onclick="openPreview(${inv.id}, '${safeName}')">
+                                            <i class="fa-solid fa-eye"></i> Ver
+                                        </button>
+                                        <a href="/download/${inv.id}" class="btn-download" title="Descargar comprobante">
+                                            <i class="fa-solid fa-download"></i> Descargar
+                                        </a>
+                                    </div>
+                                </td>
+                            `;
+                            tbody.appendChild(tr);
+                        });
+
+                        tableWrapper.appendChild(table);
+                        weekBlock.appendChild(weekHeader);
+                        weekBlock.appendChild(tableWrapper);
+                        monthBody.appendChild(weekBlock);
+                    });
+
+                    monthSection.appendChild(monthHeader);
+                    monthSection.appendChild(monthBody);
+                    groupedHistoryContainer.appendChild(monthSection);
+                });
+            }
+
             function loadInvoices(searchQuery = '') {
                 fetch(`/api/invoices?search=${encodeURIComponent(searchQuery)}`)
                     .then(response => response.json())
                     .then(data => {
-                        historyBody.innerHTML = '';
-                        if (data.length === 0) {
-                            noResults.classList.remove('hidden');
-                            tableElement.style.display = 'none';
-                        } else {
-                            noResults.classList.add('hidden');
-                            tableElement.style.display = 'table';
-                            data.forEach(inv => {
-                                const tr = document.createElement('tr');
-                                const safeName = escapeHtml(inv.customer_name);
-                                tr.innerHTML = `
-                                    <td data-label="Factura N°"><strong>#${String(inv.id).padStart(6, '0')}</strong></td>
-                                    <td data-label="Cliente" class="bread-name">${safeName}</td>
-                                    <td data-label="Fecha">${inv.date}</td>
-                                    <td data-label="Total" class="subtotal-cell">$${Number(inv.total_amount).toFixed(2)}</td>
-                                    <td data-label="Acción">
-                                        <div class="table-actions-group">
-                                            <button type="button" class="btn-preview" onclick="openPreview(${inv.id}, '${safeName}')">
-                                                <i class="fa-solid fa-eye"></i> Ver
-                                            </button>
-                                            <a href="/download/${inv.id}" class="btn-download" title="Descargar comprobante">
-                                                <i class="fa-solid fa-download"></i> Descargar
-                                            </a>
-                                        </div>
-                                    </td>
-                                `;
-                                historyBody.appendChild(tr);
-                            });
-                        }
+                        currentInvoices = Array.isArray(data) ? data : [];
+                        updateMonthDropdown(currentInvoices);
+                        renderGroupedHistory();
                     })
                     .catch(err => console.error(err));
             }
 
             // Initial load
             loadInvoices();
+
+            // Month filter change
+            monthFilter.addEventListener('change', () => {
+                renderGroupedHistory();
+            });
 
             // Search with debounce
             let debounceTimeout;
