@@ -84,6 +84,32 @@
         </div>
     </div>
 
+    <!-- Delete Confirmation Modal -->
+    <div id="deleteModal" class="preview-modal hidden">
+        <div class="modal-backdrop" id="deleteModalBackdrop"></div>
+        <div class="modal-content modal-content-sm">
+            <div class="modal-header modal-header-danger">
+                <div class="modal-title modal-title-danger">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
+                    <span>Eliminar Comprobante</span>
+                </div>
+                <button type="button" class="modal-close-btn" id="deleteModalCloseBtn" title="Cerrar (Esc)">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div class="modal-body delete-modal-body">
+                <p id="deleteModalMessage">¿Estás seguro de que deseas eliminar este comprobante?</p>
+                <p class="delete-modal-warning">Esta acción eliminará el registro permanentemente y actualizará los totales.</p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn-modal-secondary" id="deleteModalCancelBtn">Cancelar</button>
+                <button type="button" class="btn-modal-danger" id="deleteModalConfirmBtn">
+                    <i class="fa-solid fa-trash"></i> Sí, eliminar
+                </button>
+            </div>
+        </div>
+    </div>
+
     <script>
         document.addEventListener('DOMContentLoaded', () => {
             const searchInput = document.getElementById('searchInput');
@@ -112,6 +138,14 @@
             const modalLoading = document.getElementById('modalLoading');
             const modalPreviewImg = document.getElementById('modalPreviewImg');
             const modalDownloadBtn = document.getElementById('modalDownloadBtn');
+
+            const deleteModal = document.getElementById('deleteModal');
+            const deleteModalBackdrop = document.getElementById('deleteModalBackdrop');
+            const deleteModalCloseBtn = document.getElementById('deleteModalCloseBtn');
+            const deleteModalCancelBtn = document.getElementById('deleteModalCancelBtn');
+            const deleteModalConfirmBtn = document.getElementById('deleteModalConfirmBtn');
+            const deleteModalMessage = document.getElementById('deleteModalMessage');
+            let pendingDeleteId = null;
 
             function escapeHtml(str) {
                 return String(str || '')
@@ -160,8 +194,69 @@
             modalCancelBtn.addEventListener('click', closePreview);
 
             document.addEventListener('keydown', (e) => {
-                if (e.key === 'Escape' && !previewModal.classList.contains('hidden')) {
-                    closePreview();
+                if (e.key === 'Escape') {
+                    if (!deleteModal.classList.contains('hidden')) {
+                        closeDeleteModal();
+                    } else if (!previewModal.classList.contains('hidden')) {
+                        closePreview();
+                    }
+                }
+            });
+
+            function openDeleteModal(id, customerName) {
+                pendingDeleteId = id;
+                const formattedId = '#' + String(id).padStart(6, '0');
+                deleteModalMessage.innerHTML = `¿Seguro que deseas eliminar <strong>${formattedId}</strong> de <strong>${escapeHtml(customerName)}</strong>?`;
+                deleteModalConfirmBtn.disabled = false;
+                deleteModalConfirmBtn.innerHTML = '<i class="fa-solid fa-trash"></i> Sí, eliminar';
+                deleteModal.classList.remove('hidden');
+                document.body.classList.add('modal-open');
+            }
+
+            function closeDeleteModal() {
+                pendingDeleteId = null;
+                deleteModal.classList.add('hidden');
+                if (previewModal.classList.contains('hidden')) {
+                    document.body.classList.remove('modal-open');
+                }
+            }
+
+            deleteModalBackdrop.addEventListener('click', closeDeleteModal);
+            deleteModalCloseBtn.addEventListener('click', closeDeleteModal);
+            deleteModalCancelBtn.addEventListener('click', closeDeleteModal);
+
+            deleteModalConfirmBtn.addEventListener('click', async () => {
+                if (!pendingDeleteId) return;
+                const idToDelete = pendingDeleteId;
+                deleteModalConfirmBtn.disabled = true;
+                deleteModalConfirmBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Eliminando...';
+
+                try {
+                    const response = await fetch(`/api/invoices/${idToDelete}`, {
+                        method: 'DELETE'
+                    });
+                    const result = await response.json();
+                    if (!response.ok) {
+                        throw new Error(result.error || 'No se pudo eliminar el comprobante');
+                    }
+                    currentInvoices = currentInvoices.filter(inv => Number(inv.id) !== Number(idToDelete));
+                    knownMonths.clear();
+                    updateMonthDropdown(currentInvoices);
+                    renderGroupedHistory();
+                    closeDeleteModal();
+                } catch (err) {
+                    alert('Error: ' + err.message);
+                    deleteModalConfirmBtn.disabled = false;
+                    deleteModalConfirmBtn.innerHTML = '<i class="fa-solid fa-trash"></i> Sí, eliminar';
+                }
+            });
+
+            groupedHistoryContainer.addEventListener('click', (e) => {
+                const deleteBtn = e.target.closest('.btn-delete');
+                if (deleteBtn) {
+                    const id = Number(deleteBtn.dataset.id);
+                    const customer = deleteBtn.dataset.customer || 'Consumidor Final';
+                    openDeleteModal(id, customer);
                 }
             });
 
@@ -373,6 +468,9 @@
                                         <a href="/download/${inv.id}" class="btn-download" title="Descargar comprobante">
                                             <i class="fa-solid fa-download"></i> Descargar
                                         </a>
+                                        <button type="button" class="btn-delete" data-id="${inv.id}" data-customer="${safeName}" title="Eliminar comprobante">
+                                            <i class="fa-solid fa-trash"></i> Eliminar
+                                        </button>
                                     </div>
                                 </td>
                             `;

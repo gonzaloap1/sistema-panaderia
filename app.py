@@ -304,6 +304,27 @@ def api_invoices():
     conn.close()
     return jsonify(invoices)
 
+@app.route('/api/invoices/<int:invoice_id>', methods=['DELETE'])
+def delete_invoice(invoice_id):
+    conn = get_db_connection()
+    c = conn.cursor()
+    if DATABASE_URL:
+        c.execute("DELETE FROM invoice_items WHERE invoice_id = %s", (invoice_id,))
+        c.execute("DELETE FROM invoices WHERE id = %s", (invoice_id,))
+    else:
+        c.execute("DELETE FROM invoice_items WHERE invoice_id = ?", (invoice_id,))
+        c.execute("DELETE FROM invoices WHERE id = ?", (invoice_id,))
+
+    deleted_count = c.rowcount
+    if deleted_count == 0:
+        conn.rollback()
+        conn.close()
+        return jsonify({"error": "Factura no encontrada"}), 404
+
+    conn.commit()
+    conn.close()
+    return jsonify({"success": True, "deleted_id": invoice_id})
+
 def generate_invoice_image_by_id(invoice_id):
     conn = get_db_connection()
     if DATABASE_URL:
